@@ -153,6 +153,32 @@ video {
 }
 }
 
+.blog-content-figure-small {
+    width: 100%;
+    padding-bottom: 1em;
+}
+
+@media screen and (min-width: 480px) {
+.blog-content-figure-small {
+    width: 50%;
+    margin: 0 auto;
+    padding-bottom: 1em;
+}
+}
+
+.blog-content-figure-large {
+    width: 100%;
+    padding-bottom: 1em;
+}
+
+@media screen and (min-width: 480px) {
+.blog-content-figure-large {
+    width: 100%;
+    margin: 0 auto;
+    padding-bottom: 1em;
+}
+}
+
 .blog-content-figcaption {
     margin-top: 0.25rem;
     text-align: left;

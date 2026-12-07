@@ -57,7 +57,10 @@ def upload():
                 print(f'    Resizing {asset}')
                 resize_image(os.path.join(assets_root, post_name), asset)
 
-        cloud_assets = client.list_objects_v2(Bucket=bucket_name, Prefix=post_name)
+        cloud_assets = map(
+            lambda x: x['Key'].split('/')[1],
+            client.list_objects_v2(Bucket=bucket_name, Prefix=post_name)["Contents"]
+        )
         local_assets = os.listdir(assets_path)
 
         if set(local_assets) == set(cloud_assets):
