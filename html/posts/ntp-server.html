@@ -1,0 +1,247 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="main-container">
+        <h1 class="page-heading bottom-padding-05">Setting up a server for the NTP Pool Project</h1>
+        <p class="meta-info bottom-padding-15">December 12, 2026</p>
+        <div class="blog-content">
+            <p>
+                I read a Hacker News post about how easy it is to set up an NTP server for the
+                <a href="https://www.ntppool.org/en/">NTP Pool Project</a>. The idea of having 
+                my existing server that hosts my personal website also be a part of this cluster
+                of time servers sounded interesting, so I decided to look into it. Getting it up
+                and running required a bit of research and this post will describe how I got there.
+            </p>
+            <p>
+                NTP stands for <a href="https://en.wikipedia.org/wiki/Network_Time_Protocol">Network Time Protocol</a>
+                and is a protocol that allows machines to synchronize their time over packet-switched networks, such as the internet. The 
+                NTP Pool Project provides a service that allows you to sync your time to their pool of servers spread
+                across the globe. The pool will try to select the best servers for you so your time can be as accurate
+                as possible. The central infrastructure that manages the time servers as well as the time servers themselves
+                are volunteer-driven; anyone can add themselves to the pool and contribute.
+            </p>
+            <p>
+                One thing to note if you're not familiar with the protocol is server hierarchy. At the very top of the 
+                hierarchy you have what are known as reference clocks. These are extremely accurate timekeeping devices,
+                the best known of which might be <a href="https://en.wikipedia.org/wiki/Atomic_clock">atomic clocks</a>. 
+                These devices sit at stratum 0 but they cannot be queried directly. Stratum 1 servers have their time 
+                synced to within a few microseconds of their stratum 0 device. Stratum 2 servers connect to stratum 1 
+                servers and so on. It's a bit more complicated than that, but it's not worth going into for this post.
+                The important thing to remember is that the stratum number equals how many server hops away from a reference 
+                clock a given time server is. This hierarchy helps take the load off stratum 1 machines; clients can 
+                connect to higher-stratum servers and still keep very accurate time. 
+            </p>
+            <figure class="blog-content-figure">
+                <a href="https://commons.wikimedia.org/wiki/File:Network_Time_Protocol_servers_and_clients.svg#/media/File:Network_Time_Protocol_servers_and_clients.svg">
+                    <img src="https://upload.wikimedia.org/wikipedia/commons/c/c9/Network_Time_Protocol_servers_and_clients.svg?utm_source=en.wikipedia.org&amp;utm_campaign=imageinfo&amp;utm_content=original" 
+                        alt="Network Time Protocol servers and clients.svg"
+                        class="blog-content-img"
+                    />
+                </a>
+                <figcaption class="blog-content-figcaption">The server hierarchy. Click the image to go to Wikimedia</figcaption>
+            </figure>
+            <p>
+                I chose to use <a href="https://chrony-project.org/">chrony</a> as the actual NTP implementation to run 
+                on my server. Reading through forum posts convinced me to use it over 
+                <a href="https://www.ntp.org/documentation/4.2.8-series/ntpd/">ntpd</a> which many consider to be a legacy
+                implementation.
+            </p>
+            <p>
+                The first part of my configuration file looks like this:
+            </p>
+            <pre>
+server ntp.torix.ca iburst
+server time.nrc.ca iburst
+server time.chu.nrc.ca iburst
+server ntp.cpsc.ucalgary.ca iburst
+server timelord.uregina.ca iburst
+            </pre>
+            <p>
+                These are the servers my chrony instance will use to synchronize its time. I found these servers using 
+                a <a href="https://support.ntp.org/Servers/StratumTwoTimeServers/">public listing of time servers</a>. 
+                The NTP Pool Project recommends having at least four and no more than seven servers. Chrony needs 
+                at least three servers to determine which is providing the best time. Having more than three servers allows 
+                for additional redundancy. I chose a server in Toronto (torix) because that's where my server is located. 
+                Then I  chose two servers in Ottawa provided by the 
+                <a href="https://nrc.canada.ca/en/certifications-evaluations-standards/canadas-official-time/network-time-protocol-ntp">
+                    National Research Council of Canada
+                </a>
+                because that's pretty close to Toronto and I think it's cool to use servers from the NRC. Then I chose a couple 
+                more servers from out west for redundancy. Using all Canadian servers was just for fun!
+            </p>
+            <p>
+                Let's see how the servers are behaving:
+            </p>
+            <pre>
+my-server:~# chronyc sources
+
+MS Name/IP address         Stratum Poll Reach LastRx Last sample               
+===============================================================================
+^* ntp2.torix.ca                 1  10   377   909    -40us[  -52us] +/- 2219us
+^- time13.nrc.ca                 2  10   377   721   +306us[ +306us] +/- 8232us
+^- time1.chu.nrc.ca              2  10   377   634  +1058us[+1058us] +/-   12ms
+^- ns2.cpsc.ucalgary.ca          2  10   377    34   -171us[ -171us] +/-   72ms
+^- sue.cc.uregina.ca             2  10   377   530   +617us[ +617us] +/-   64ms
+            </pre>
+            <p>
+                The first thing you might notice is the server names in the configuration don't 
+                quite match what's shown in the name column, such as <samp>ntp2.torix.ca</samp> 
+                instead of just <samp>ntp.torix.ca</samp>. This is most likely because the domains used in 
+                the configuration actually distribute the traffic to multiple servers using 
+                <a href="https://en.wikipedia.org/wiki/Round-robin_DNS">round-robin DNS</a>. 
+                To the left of the names, there's a star next to <samp>ntp.torix.ca</samp>.
+                This means chrony has selected it as the best source of time and is using it to synchronize 
+                my server's clock. 
+            </p>
+            <p>
+                Under the "Last sample" column, there are three numbers: the first number,
+                called the offset, represents the time difference between my machine and the upstream server that will be used 
+                as part of the correction algorithm. The last number represents the estimated margin of error of the offset 
+                due to network delays and other factors. Ideally the numbers should be as close to zero as possible. 
+                In my case, the selected server's offset is very small and the margin of error is around 2 milliseconds.
+                A few milliseconds of error is considered good over the public internet and an error of under 100 
+                milliseconds can be considered acceptable. 
+            </p>  
+            <P>
+                Lastly, take a look at the 
+                stratum column. I have a mix of stratum 1 and stratum 2 servers. The stratum of my server 
+                will be the stratum of the selected upstream source (the one with the star) plus one, so 
+                I'm currently running at stratum 2. If the <samp>torix</samp> server goes, the next 
+                best upstream server will be selected and, since all the rest are stratum 2, mine 
+                will change to stratum 3. This is just the case for when chrony is only using one selected 
+                source. It can be a bit more complicated than that, but I won't go into it here.
+            </p>
+            <p>
+                As a tangent, it can be fun to tell chrony to choose random servers from the NTP Pool and 
+                see who is volunteering their machines to keep the world in sync. You can do this by adding the 
+                line "<samp>pool pool.ntp.org iburst maxsources 5</samp>" to get five servers from the pool.
+                If you're lucky, some of the listed sources might also have web servers. Note: don't do this 
+                while you are serving traffic as these operators might not want to be upstream servers themselves.
+                Anyway, let's take a look:
+            </p>
+            <pre>
+MS Name/IP address         Stratum Poll Reach LastRx Last sample               
+===============================================================================
+^- ntp1.yyz.ca.hojmark.net       2   6   377    60  -2815us[-2815us] +/-   21ms
+^- host.ca2.h.wer.ee             3   6   377    61  +1544us[+1469us] +/-   18ms
+^- s-216-232-132-21.bc.hsia>     2   6   177    40  -1594us[-1594us] +/-  267ms
+^* 173-206-125-128.cpe.dist>     1   6   377    60   -523us[ -598us] +/- 5796us
+^+ mail.coreserv.net             2   6   377    59   +780us[ +780us] +/-   12ms
+            </pre>
+            <p>
+                Interesting, interesting... let's try the first entry. Entering 
+                <samp>hojmark.net</samp> into a web browser gives a hit! It brings you to someone's 
+                lovely personal website that's been running since 1994. Click around a bit 
+                more and you can find a summary webpage of this operator's time servers at 
+                <a href="https://time.hojmark.net/">time.hojmark.net</a>. At the time of writing 
+                they have seventeen servers spread across the globe! 
+            </p>
+            <p>Getting back on track, the rest of my configuration file looks like this:</p>
+            <pre>
+driftfile /var/lib/chrony/chrony.drift
+dumpdir /var/run/chrony
+rtcsync
+makestep 1.0 3
+allow
+
+# Use 100,000,000 bytes of memory to keep track of how many requests each client is
+# sending to rate limit to 8 requests per IP per second after a burst of 16 
+# requests
+clientloglimit 100000000
+ratelimit interval -3 burst 16
+
+# Uncomment the following line to turn logging on.
+#log tracking measurements statistics
+#logdir /var/log/chrony
+
+# Get TAI-UTC offset and leap seconds from the system tz database.
+# This directive must be commented out when using time sources serving
+# leap-smeared time.
+leapsectz right/UTC
+            </pre>
+            <p>
+                Most of the information for this section of the configuration was found in the 
+                <a href="https://chrony-project.org/doc/latest/chrony.conf.html#examples">chrony examples documentation</a>. 
+                The most important line is the <code>allow</code> directive which allows client connections from all addresses
+                making my machine a server instead of just a client. I added the rate limit stuff after reading 
+                <a href="https://community.ntppool.org/t/tips-tricks-for-a-new-ntp-server-operator/4708?utm_source=chatgpt.com">
+                    this discussion.
+                </a>
+                I left the logging commented out but might play around with it later.
+            </p>
+            <p>
+                After checking that everything works with <samp>chronyc tracking</samp> and 
+                <samp>chronyc sourcestats</samp>, it's time to add myself to the pool. This process 
+                was very easy. It was just a matter of entering my server's IP addresses on the project's 
+                webpage and a couple commands on the server to verify it's mine. 
+            </p>
+            <p>
+                After waiting a couple of days for the monitoring system's score to stabilize, the 
+                web dashboard gives an overview of the servers:
+            </p>
+            <figure class="blog-content-figure-small">
+                <img src="https://braedonmcdonaldblogpostassets.tor1.cdn.digitaloceanspaces.com/ntp-server/dashboard-overview_resized.png"
+                        alt="Dashboard showing a summary of two ntp servers"
+                        loading="lazy" 
+                        class="blog-content-img"
+                />
+            </figure>
+            <p>
+                I wanted to serve IPv4 and IPv6 traffic. To do that I needed to add them as separate
+                servers. Over the course of two days, the score slowly crept up to 20.0, which is a 
+                perfect score. A server needs a score of at least 10.0 for it to be useable by the pool. 
+                You can also control how much traffic the pool sends to your server. I slightly increased 
+                the default speed so that the traffic puts a load of about 10% of my tiny virtual private server's 512 MB of memory.
+            </p>
+            <p>
+                Clicking on one of the servers gives more details on how it is monitored: 
+            </p>
+            <figure class="blog-content-figure">
+                <img src="https://braedonmcdonaldblogpostassets.tor1.cdn.digitaloceanspaces.com/ntp-server/dashboard_resized.png"
+                        alt="Dashboard showing a more detailed summary of a NTP server"
+                        loading="lazy" 
+                        class="blog-content-img"
+                />
+            </figure>
+            <p>
+                Lots of interesting stuff here. Below the graph is the list of monitoring servers querying my NTP instance. 
+                The blue dots are the scores over time. The other dots are how off my server's time is from a monitor. 
+                Only the servers in the Active section are contributing to the overall score. The Candidate section contains 
+                monitors that could become active but to do so they would have to first be promoted to the Testing section. 
+                Hovering your mouse over a specific monitor will highlight that monitor's "dots" on the graph and grey out 
+                the others. The horizontal band of green dots comes from the active monitors that continually query my server 
+                for scoring. The horizontal bands of mostly green dots comes from the candidate servers all querying at the 
+                same time every few hours. You may notice one outlier that keeps getting worse (the purple dot near the bottom).
+                This comes from one of the candidate servers and, from what I could research, it seems to be a misbehaving monitor
+                whose clock is drifting from mine. Since it's not adversely affecting my score, I'll keep my eye on it and maybe 
+                post about it in the community forum. 
+            </p>
+            <p>
+                When looking through the forum, I noticed Jeff Geerling (a pretty well-known youtuber) made a utility called
+                <a href="https://community.ntppool.org/t/chronytop-a-tui-for-chrony-monitoring/4856">chronytop</a> that gives 
+                a good overview of what your chrony instance is up to:
+            </p>
+            <figure class="blog-content-figure-large">
+                <img src="https://braedonmcdonaldblogpostassets.tor1.cdn.digitaloceanspaces.com/ntp-server/chronytop.png"
+                    alt="A command line utility showing an overview of chrony related stats"
+                    loading="lazy" 
+                    class="blog-content-img"
+                />
+            </figure>
+            <p>
+                You can see fun numbers like how many requests per second you're getting. You can also see 
+                how many of those requests were dropped due to rate limiting in the server section. Right now,
+                the percentage of dropped requests is so low that it doesn't seem worth looking into. Another 
+                interesting number to watch is the Clientlog dropped. chrony needs 128 bytes of memory to keep 
+                track of a client for rate limiting. When the allocated amount of memory for the client log 
+                is reached (100 megabytes, as defined in my config), chrony has to start dropping client records 
+                to make room for new ones. In my case the Clientlog dropped number increases by one or two per second.
+            </p>
+            <p>
+                In the end, all it took was a bit of research and now I have a functioning NTP server in the NTP Pool 
+                Project!
+            </p>
+        </div>
+    </div>
+{% endblock content %}
+    
